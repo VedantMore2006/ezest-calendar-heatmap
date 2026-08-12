@@ -1,0 +1,27 @@
+# Secrets
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+.temp_cache/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Superset source is a vendored fork kept out of the repo
+superset-src/
+
+# Logs
+*.log

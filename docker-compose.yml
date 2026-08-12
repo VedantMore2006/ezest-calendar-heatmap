@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgres:15
+    container_name: superset_db
+    environment:
+      POSTGRES_DB: superset
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: superset123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    container_name: superset_redis
+
+  superset_init:
+    build: .
+    container_name: superset_init
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+    volumes:
+      - ./config/superset_config.py:/app/pythonpath/superset_config.py
+    depends_on:
+      - db
+      - redis
+    command: bash -c "superset db upgrade && superset fab create-admin --username admin --firstname Admin --lastname User --email admin@ezest.com --password admin123 && superset init"
+    restart: on-failure
+
+  superset:
+    build: .
+    container_name: superset_app
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+    volumes:
+      - ./config/superset_config.py:/app/pythonpath/superset_config.py
+    ports:
+      - "8088:8088"
+    depends_on:
+      - db
+      - redis
+      - superset_init
+    command: ["superset", "run", "-h", "0.0.0.0", "-p", "8088"]
+    restart: unless-stopped
+
+  backend:
+    image: python:3.11-slim
+    container_name: superset_backend
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+    environment:
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
+    ports:
+      - "8001:8000"
+    command: bash -c "pip install -r requirements.txt -q && uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
