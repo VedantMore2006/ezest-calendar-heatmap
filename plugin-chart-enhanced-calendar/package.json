@@ -1,0 +1,7 @@
+{
+  "name": "@superset-ui/plugin-chart-enhanced-calendar",
+  "version": "0.1.0",
+  "description": "Enhanced Calendar Heatmap with dynamic range, metric toggle, drill-down and GenAI annotations",
+  "main": "src/index.js",
+  "license": "Apache-2.0"
+}
