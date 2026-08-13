@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { computePatterns, computeDayInsights, ordinal } from './insights';
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const DAYS   = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -100,6 +101,16 @@ function DrillDownPanel({ date, drillData, metricMode, onClose }) {
   );
 }
 
+const dayInsightLineStyle = {
+  fontSize: 11,
+  color: '#333',
+  marginBottom: 5,
+  background: '#f4f8fd',
+  borderLeft: '3px solid #4a90d9',
+  padding: '5px 10px',
+  borderRadius: 3,
+};
+
 const panelStyle = {
   marginTop: 16,
   padding: '12px 16px',
@@ -111,23 +122,28 @@ const panelStyle = {
 };
 
 export default function EnhancedCalendar({
-  dataMap, drillMap, metricMode, showAnnotations,
+  dataMap, drillMap, regionMap, subCategoryMap, avgDiscountMap, periodSummary,
+  metricMode, showAnnotations, showPeriodSummary,
   yearStart, yearEnd, width, height,
 }) {
   const [tooltip, setTooltip]       = useState(null);
   const [drillDay, setDrillDay]     = useState(null);
   const [annotations, setAnnotations]   = useState({});
-  const [aiTooltips, setAiTooltips]     = useState({});
-  const [loadingAI, setLoadingAI]       = useState(false);
-  const [aiError, setAiError]           = useState(null);
   const [aiDrill, setAiDrill]           = useState(null);
+  const [periodAI, setPeriodAI]         = useState({});
   const svgRef = useRef(null);
 
   const allValues = Object.values(dataMap).filter(v => v != null);
   const min = Math.min(...allValues, 0);
   const max = Math.max(...allValues, 1);
 
-  // Top 5 anomaly days
+  const patterns = useMemo(() => computePatterns(dataMap), [dataMap]);
+  const dayInsights = useMemo(
+    () => (drillDay ? computeDayInsights(dataMap, drillMap, drillDay) : null),
+    [drillDay, dataMap, drillMap],
+  );
+
+  // Top 5 anomaly days -- visual ▲▼ markers only, computed client-side, no AI call.
   useEffect(() => {
     if (!showAnnotations) { setAnnotations({}); return; }
     const sorted = Object.entries(dataMap)
@@ -137,50 +153,6 @@ export default function EnhancedCalendar({
     sorted.forEach(([date, val]) => { ann[date] = val >= 0 ? '▲' : '▼'; });
     setAnnotations(ann);
   }, [dataMap, showAnnotations]);
-
-  // Fetch AI annotations for top anomaly days
-  useEffect(() => {
-    if (!showAnnotations || Object.keys(dataMap).length === 0) return;
-
-    const allValues = Object.values(dataMap);
-    const topDays = Object.entries(dataMap)
-      .sort((a,b) => Math.abs(b[1]) - Math.abs(a[1]))
-      .slice(0, 5);
-
-    setLoadingAI(true);
-    setAiError(null);
-    Promise.all(
-      topDays.map(([date, value]) =>
-        fetch('/ai/annotate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            date,
-            value,
-            metric_mode: metricMode,
-            category_breakdown: drillMap?.[date] || {},
-            all_values: allValues,
-          }),
-        })
-        .then(r => {
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          return r.json();
-        })
-        .then(data => ({ date, annotation: data.annotation }))
-        .catch(err => {
-          setAiError(err.message || String(err));
-          return { date, annotation: null };
-        })
-      )
-    ).then(results => {
-      const tips = {};
-      results.forEach(({ date, annotation }) => {
-        if (annotation) tips[date] = annotation;
-      });
-      setAiTooltips(tips);
-      setLoadingAI(false);
-    });
-  }, [dataMap, metricMode, showAnnotations]);
 
   // Fetch AI insight for the currently selected day
   useEffect(() => {
@@ -195,6 +167,9 @@ export default function EnhancedCalendar({
         value: dataMap[drillDay],
         metric_mode: metricMode,
         category_breakdown: drillMap?.[drillDay] || {},
+        region_breakdown: regionMap?.[drillDay] || {},
+        sub_category_breakdown: subCategoryMap?.[drillDay] || {},
+        avg_discount: avgDiscountMap?.[drillDay] ?? null,
         all_values: Object.values(dataMap),
       }),
     })
@@ -207,6 +182,44 @@ export default function EnhancedCalendar({
     });
     return () => { cancelled = true; };
   }, [drillDay, dataMap, metricMode]);
+
+  // Fetch AI trend narratives for the latest week/month present in the data
+  useEffect(() => {
+    if (!showPeriodSummary || (!periodSummary?.month && !periodSummary?.week)) {
+      setPeriodAI({});
+      return;
+    }
+
+    const jobs = [];
+    if (periodSummary.month) jobs.push(['month', periodSummary.month]);
+    if (periodSummary.week) jobs.push(['week', periodSummary.week]);
+
+    setPeriodAI(() => {
+      const next = {};
+      jobs.forEach(([type]) => { next[type] = { loading: true, annotation: null }; });
+      return next;
+    });
+
+    jobs.forEach(([type, period]) => {
+      fetch('/ai/annotate-period', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          period_type: type,
+          period_label: period.label,
+          current_total: period.current,
+          prior_total: period.prior,
+          prior_year_total: period.yoyTotal,
+          metric_mode: metricMode,
+          top_category: period.topCategory,
+          top_region: period.topRegion,
+        }),
+      })
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then(data => setPeriodAI(prev => ({ ...prev, [type]: { loading: false, annotation: data.annotation || null } })))
+      .catch(() => setPeriodAI(prev => ({ ...prev, [type]: { loading: false, annotation: null } })));
+    });
+  }, [showPeriodSummary, periodSummary, metricMode]);
 
   // Export PNG
   const exportPNG = () => {
@@ -240,11 +253,6 @@ export default function EnhancedCalendar({
           </span>
         </div>
         <div style={{ display:'flex', alignItems:'center' }}>
-          {loadingAI && (
-            <span style={{ fontSize:11, color:'#aaa', marginRight:8 }}>
-              🤖 Fetching AI insights...
-            </span>
-          )}
           <button onClick={exportPNG} style={{
             fontSize:11, padding:'3px 10px', borderRadius:4,
             border:'1px solid #ddd', background:'#fafafa',
@@ -273,6 +281,24 @@ export default function EnhancedCalendar({
           <span style={{ marginLeft:16, color:'#888' }}>▲▼ = peak/low days</span>
         )}
       </div>
+
+      {/* Period trend summary */}
+      {showPeriodSummary && (periodAI.month || periodAI.week) && (
+        <div style={{ display:'flex', gap:10, flexWrap:'wrap', marginBottom:14 }}>
+          {periodAI.month && (
+            <div style={{ fontSize:11, color:'#333', background:'#eef4fb', border:'1px solid #d7e6f5', borderRadius:6, padding:'6px 10px', maxWidth:340 }}>
+              <strong>🗓 This month ({periodSummary?.month?.label}):</strong>{' '}
+              {periodAI.month.loading ? 'Summarizing…' : (periodAI.month.annotation || 'No summary available.')}
+            </div>
+          )}
+          {periodAI.week && (
+            <div style={{ fontSize:11, color:'#333', background:'#eef4fb', border:'1px solid #d7e6f5', borderRadius:6, padding:'6px 10px', maxWidth:340 }}>
+              <strong>📆 This week ({periodSummary?.week?.label}):</strong>{' '}
+              {periodAI.week.loading ? 'Summarizing…' : (periodAI.week.annotation || 'No summary available.')}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Year grids */}
       {years.map(year => {
@@ -375,11 +401,6 @@ export default function EnhancedCalendar({
               {tooltip.value >= 0 ? 'Peak day' : 'Low day'} (top 5)
             </div>
           )}
-          {aiTooltips[tooltip?.date] && (
-            <div style={{ color:'#4a90d9', fontSize:10, marginTop:3, maxWidth:180 }}>
-              🤖 {aiTooltips[tooltip.date]}
-            </div>
-          )}
           <div style={{ color:'#bbb', fontSize:10, marginTop:2 }}>Click to drill down</div>
         </div>
       )}
@@ -396,35 +417,70 @@ export default function EnhancedCalendar({
       <div style={{ marginTop: 18 }}>
         <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:8 }}>
           <span style={{ fontWeight:700, fontSize:12, color:'#444' }}>🤖 AI Insights</span>
-          {loadingAI && (
-            <span style={{ fontSize:11, color:'#aaa' }}>Fetching AI insights...</span>
-          )}
         </div>
-        {aiError && (
-          <div style={{ color:'#c33', fontSize:11, marginBottom:8, background:'#fdf2f2', border:'1px solid #f5c6c6', borderRadius:6, padding:'6px 10px' }}>
-            AI backend unreachable: {aiError} — check that the backend service is up.
+        {(patterns.currentStreak || patterns.longestStreak || (patterns.bestWeekday && patterns.worstWeekday)) && (
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ fontWeight:700, fontSize:12, color:'#444', marginBottom:6 }}>📈 Patterns</div>
+            {patterns.currentStreak && (
+              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
+                Currently on a {patterns.currentStreak.length}-day {patterns.currentStreak.type === 'growth' ? 'growth' : 'decline'} streak
+                {' '}(through {patterns.currentStreak.endDate}).
+              </div>
+            )}
+            {patterns.longestStreak && (
+              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
+                Longest streak: {patterns.longestStreak.length} consecutive {patterns.longestStreak.type === 'growth' ? 'rising' : 'falling'} days
+                {' '}({patterns.longestStreak.startDate} → {patterns.longestStreak.endDate}).
+              </div>
+            )}
+            {patterns.bestWeekday && patterns.worstWeekday && patterns.bestWeekday.day !== patterns.worstWeekday.day && (
+              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
+                {patterns.bestWeekday.day}s average ${patterns.bestWeekday.avg.toFixed(0)} — your strongest weekday; {patterns.worstWeekday.day}s average ${patterns.worstWeekday.avg.toFixed(0)}.
+              </div>
+            )}
           </div>
         )}
-        {aiDrill?.annotation && (
-          <div style={{ fontSize:11, color:'#333', marginBottom:6, background:'#fff7e6', borderLeft:'3px solid #f5a623', padding:'5px 10px', borderRadius:3 }}>
-            <strong style={{ color:'#b26a00' }}>📅 Selected {aiDrill.date}:</strong> {aiDrill.annotation}
+        {drillDay ? (
+          <div>
+            <div style={{ fontWeight:700, fontSize:12, color:'#444', marginBottom:6 }}>📅 {drillDay}</div>
+            {dayInsights ? (
+              <>
+                <div style={dayInsightLineStyle}>
+                  {ordinal(dayInsights.weekdayRank)} highest {dayInsights.weekday} out of {dayInsights.weekdayTotal} {dayInsights.weekday}s on record.
+                </div>
+                <div style={dayInsightLineStyle}>
+                  {dayInsights.zScore >= 0 ? '+' : ''}{dayInsights.zScore.toFixed(1)}σ vs the daily mean
+                  {' '}(mean ${dayInsights.mean.toFixed(0)}, median ${dayInsights.median.toFixed(0)}).
+                </div>
+                {dayInsights.momentum && (
+                  <div style={dayInsightLineStyle}>
+                    {dayInsights.momentum.ratio != null ? `${dayInsights.momentum.ratio.toFixed(1)}×` : 'N/A'} the trailing {dayInsights.momentum.days}-day average
+                    {' '}(${dayInsights.momentum.trailingAvg.toFixed(0)}).
+                  </div>
+                )}
+                {dayInsights.concentration && (
+                  <div style={dayInsightLineStyle}>
+                    {(dayInsights.concentration.share * 100).toFixed(0)}% of revenue from {dayInsights.concentration.topCategory}
+                    {dayInsights.concentration.datasetAvgShare != null
+                      ? ` (typical top-category share: ${(dayInsights.concentration.datasetAvgShare * 100).toFixed(0)}%).`
+                      : '.'}
+                  </div>
+                )}
+                {aiDrill?.annotation && (
+                  <div style={{ ...dayInsightLineStyle, background:'#fff7e6', borderLeft:'3px solid #f5a623' }}>
+                    🤖 {aiDrill.annotation}
+                  </div>
+                )}
+                {aiDrill?.loading && (
+                  <div style={{ fontSize:11, color:'#aaa' }}>🤖 Fetching AI summary...</div>
+                )}
+              </>
+            ) : (
+              <div style={{ fontSize:11, color:'#999' }}>No data for this day.</div>
+            )}
           </div>
-        )}
-        {aiDrill?.loading && (
-          <div style={{ fontSize:11, color:'#aaa', marginBottom:6 }}>
-            📅 Fetching AI insight for {aiDrill.date}...
-          </div>
-        )}
-        {Object.keys(aiTooltips).length > 0 ? (
-          Object.entries(aiTooltips).map(([date, text]) => (
-            <div key={date} style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f4f8fd', borderLeft:'3px solid #4a90d9', padding:'5px 10px', borderRadius:3 }}>
-              <strong style={{ color:'#4a90d9' }}>{date}:</strong> {text}
-            </div>
-          ))
         ) : (
-          !loadingAI && !aiError && (
-            <div style={{ fontSize:11, color:'#999' }}>No AI insights yet.</div>
-          )
+          <div style={{ fontSize:11, color:'#999' }}>Click a day on the calendar to see its insights.</div>
         )}
       </div>
 

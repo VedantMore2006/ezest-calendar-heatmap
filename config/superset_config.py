@@ -9,8 +9,7 @@ from flask import Blueprint, jsonify, request
 ai_proxy = Blueprint("ai_proxy", __name__)
 
 
-@ai_proxy.route("/ai/annotate", methods=["POST", "OPTIONS"])
-def ai_annotate():
+def _forward_to_backend(backend_path):
     if request.method == "OPTIONS":
         resp = jsonify({})
         resp.headers["Access-Control-Allow-Origin"] = "*"
@@ -19,7 +18,7 @@ def ai_annotate():
         return resp, 200
     try:
         resp = requests.post(
-            "http://backend:8000/annotate",
+            f"http://backend:8000{backend_path}",
             json=request.get_json(force=True, silent=True) or {},
             timeout=15,
         )
@@ -28,11 +27,22 @@ def ai_annotate():
         return jsonify({"annotation": None, "error": str(exc)}), 502
 
 
+@ai_proxy.route("/ai/annotate", methods=["POST", "OPTIONS"])
+def ai_annotate():
+    return _forward_to_backend("/annotate")
+
+
+@ai_proxy.route("/ai/annotate-period", methods=["POST", "OPTIONS"])
+def ai_annotate_period():
+    return _forward_to_backend("/annotate-period")
+
+
 def ai_app_mutator(app):
     app.register_blueprint(ai_proxy)
     csrf_protect = app.extensions.get("csrf")
     if csrf_protect is not None:
         csrf_protect.exempt(ai_annotate)
+        csrf_protect.exempt(ai_annotate_period)
     return app
 
 

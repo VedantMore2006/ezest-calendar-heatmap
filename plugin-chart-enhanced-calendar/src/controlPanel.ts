@@ -108,6 +108,20 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [
+          {
+            name: 'show_period_summary',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show period trend summaries'),
+              default: true,
+              description: t(
+                'Show an AI-generated this-week / this-month trend narrative above the calendar.',
+              ),
+            },
+          },
+          null,
+        ],
         ['linear_color_scheme'],
         [
           {
