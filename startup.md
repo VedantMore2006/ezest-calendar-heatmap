@@ -2,6 +2,12 @@
 
 Quick reference for starting the project, opening the right URLs, and watching logs.
 
+> **First time setting this up on a new machine?** Use `docs/SETUP.md` and
+> `scripts/setup-superset-with-plugin.sh` (or `.ps1` on Windows) instead of doing
+> the steps below by hand — they automate everything in this file's "First-time
+> build" section plus prerequisite installs, plugin registration, and sample data
+> loading. This file remains the day-to-day reference once you're set up.
+
 ---
 
 ## 1. Services overview

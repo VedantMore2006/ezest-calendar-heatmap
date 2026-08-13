@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:15
+    container_name: superset_db
+    environment:
+      POSTGRES_DB: superset
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: superset123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    container_name: superset_redis
+
+  superset_init:
+    image: apache/superset:6.0.0
+    container_name: superset_init
+    user: root
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+    volumes:
+      - ./config/superset_config_vanilla.py:/app/pythonpath/superset_config.py
+    depends_on:
+      - db
+      - redis
+    command: >
+      bash -c "/app/.venv/bin/python -m ensurepip --upgrade &&
+      /app/.venv/bin/python -m pip install --no-cache-dir psycopg2-binary -q &&
+      superset db upgrade &&
+      superset fab create-admin --username admin --firstname Admin --lastname User --email admin@example.com --password admin123 &&
+      superset init"
+    restart: on-failure
+
+  superset:
+    image: apache/superset:6.0.0
+    container_name: superset_app
+    user: root
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+    volumes:
+      - ./config/superset_config_vanilla.py:/app/pythonpath/superset_config.py
+    ports:
+      - "8088:8088"
+    depends_on:
+      - db
+      - redis
+      - superset_init
+    command: >
+      bash -c "/app/.venv/bin/python -m ensurepip --upgrade &&
+      /app/.venv/bin/python -m pip install --no-cache-dir psycopg2-binary -q &&
+      superset run -h 0.0.0.0 -p 8088"
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

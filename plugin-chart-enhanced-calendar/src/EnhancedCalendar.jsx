@@ -10,6 +10,25 @@ const CATEGORY_COLORS = {
   'Unknown': '#bab0ac',
 };
 
+// Sequential warm heat scale (pale yellow -> orange -> deep red) for sales intensity.
+const HEAT_STOPS = [
+  [255, 255, 204],
+  [253, 141, 60],
+  [189, 0, 38],
+];
+
+function heatColor(intensity) {
+  const t = Math.min(Math.max(intensity, 0), 1);
+  const segment = t < 0.5 ? 0 : 1;
+  const localT = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
+  const [r1, g1, b1] = HEAT_STOPS[segment];
+  const [r2, g2, b2] = HEAT_STOPS[segment + 1];
+  const r = Math.round(r1 + (r2 - r1) * localT);
+  const g = Math.round(g1 + (g2 - g1) * localT);
+  const b = Math.round(b1 + (b2 - b1) * localT);
+  return `rgb(${r},${g},${b})`;
+}
+
 function getColor(value, mode, min, max) {
   if (value === undefined || value === null) return '#eee';
   if (mode === 'profit') {
@@ -21,9 +40,7 @@ function getColor(value, mode, min, max) {
     return `rgb(${Math.round(255*(1-intensity*0.85))},${Math.round(180+75*intensity)},${Math.round(255*(1-intensity*0.85))})`;
   }
   const intensity = max > 0 ? Math.min(value / max, 1) : 0;
-  const b = Math.round(200 + 55 * intensity);
-  const rg = Math.round(255 * (1 - intensity * 0.75));
-  return `rgb(${rg},${rg},${b})`;
+  return heatColor(intensity);
 }
 
 function buildYearGrid(year, dataMap) {
@@ -72,7 +89,7 @@ function DrillDownPanel({ date, drillData, metricMode, onClose }) {
   return (
     <div style={panelStyle}>
       <div style={{ display:'flex', justifyContent:'space-between', marginBottom:10 }}>
-        <strong style={{ fontSize:13 }}>📅 {date}</strong>
+        <strong style={{ fontSize:13 }}>{date}</strong>
         <span style={{ cursor:'pointer', color:'#aaa', fontSize:16 }} onClick={onClose}>✕</span>
       </div>
       <div style={{ fontSize:12, color:'#555', marginBottom:10 }}>
@@ -101,6 +118,15 @@ function DrillDownPanel({ date, drillData, metricMode, onClose }) {
   );
 }
 
+const sectionLabelStyle = {
+  fontSize: 10,
+  fontWeight: 700,
+  letterSpacing: '0.08em',
+  textTransform: 'uppercase',
+  color: '#8a8f98',
+  marginBottom: 8,
+};
+
 const dayInsightLineStyle = {
   fontSize: 11,
   color: '#333',
@@ -112,13 +138,13 @@ const dayInsightLineStyle = {
 };
 
 const panelStyle = {
-  marginTop: 16,
   padding: '12px 16px',
   background: '#fff',
   borderRadius: 8,
   border: '1px solid #e0e0e0',
   boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
-  maxWidth: 360,
+  maxWidth: '100%',
+  boxSizing: 'border-box',
 };
 
 export default function EnhancedCalendar({
@@ -241,8 +267,13 @@ export default function EnhancedCalendar({
   const step     = cellSize + cellGap;
   const label    = metricMode === 'profit' ? 'Profit' : 'Sales';
 
+  // Superset passes the chart panel's real pixel width via a ResizeObserver on every
+  // resize/zoom -- use it to decide row (side-by-side) vs. stacked layout, instead of
+  // a fixed sidebar width that breaks under browser zoom or a narrow panel.
+  const isNarrow = typeof width === 'number' && width < 700;
+
   return (
-    <div style={{ fontFamily:'sans-serif', padding:'12px', overflowX:'auto' }}>
+    <div style={{ fontFamily:'sans-serif', padding:'12px' }}>
 
       {/* Header row */}
       <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:10 }}>
@@ -263,6 +294,121 @@ export default function EnhancedCalendar({
         </div>
       </div>
 
+      <div style={{ display:'flex', flexDirection: isNarrow ? 'column' : 'row', gap:20, alignItems:'flex-start' }}>
+
+      {/* Left: insights sidebar (reading order first -- text before the picture) */}
+      <div style={{
+        flex: isNarrow ? '1 1 auto' : '0 0 clamp(260px, 28%, 340px)',
+        width: isNarrow ? '100%' : undefined,
+        maxWidth: isNarrow ? 'none' : 340,
+        maxHeight: isNarrow ? 'none' : 700,
+        overflowY: isNarrow ? 'visible' : 'auto',
+        boxSizing: 'border-box',
+      }}>
+
+      {/* Period trend summary */}
+      {showPeriodSummary && (periodAI.month || periodAI.week) && (
+        <div style={{ marginBottom:14 }}>
+          {periodAI.month && (
+            <div style={{ fontSize:11, color:'#333', background:'#eef4fb', border:'1px solid #d7e6f5', borderRadius:6, padding:'6px 10px', marginBottom:8 }}>
+              <strong>This month ({periodSummary?.month?.label}):</strong>{' '}
+              {periodAI.month.loading ? 'Summarizing…' : (periodAI.month.annotation || 'No summary available.')}
+            </div>
+          )}
+          {periodAI.week && (
+            <div style={{ fontSize:11, color:'#333', background:'#eef4fb', border:'1px solid #d7e6f5', borderRadius:6, padding:'6px 10px' }}>
+              <strong>This week ({periodSummary?.week?.label}):</strong>{' '}
+              {periodAI.week.loading ? 'Summarizing…' : (periodAI.week.annotation || 'No summary available.')}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Drill-down panel */}
+      {drillDay && (
+        <DrillDownPanel
+          date={drillDay}
+          drillData={drillMap?.[drillDay]}
+          metricMode={metricMode}
+          onClose={() => setDrillDay(null)}
+        />
+      )}
+
+      {/* AI Insights panel */}
+      <div style={{ marginTop: 18 }}>
+        <div style={sectionLabelStyle}>AI Insights</div>
+        {(patterns.currentStreak || patterns.longestStreak || (patterns.bestWeekday && patterns.worstWeekday)) && (
+          <div style={{ marginBottom: 14 }}>
+            <div style={sectionLabelStyle}>Patterns</div>
+            {patterns.currentStreak && (
+              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
+                Currently on a {patterns.currentStreak.length}-day {patterns.currentStreak.type === 'growth' ? 'growth' : 'decline'} streak
+                {' '}(through {patterns.currentStreak.endDate}).
+              </div>
+            )}
+            {patterns.longestStreak && (
+              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
+                Longest streak: {patterns.longestStreak.length} consecutive {patterns.longestStreak.type === 'growth' ? 'rising' : 'falling'} days
+                {' '}({patterns.longestStreak.startDate} → {patterns.longestStreak.endDate}).
+              </div>
+            )}
+            {patterns.bestWeekday && patterns.worstWeekday && patterns.bestWeekday.day !== patterns.worstWeekday.day && (
+              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
+                Strongest weekday: {patterns.bestWeekday.day} (avg ${patterns.bestWeekday.avg.toFixed(0)}). Weakest: {patterns.worstWeekday.day} (avg ${patterns.worstWeekday.avg.toFixed(0)}).
+              </div>
+            )}
+          </div>
+        )}
+        {drillDay ? (
+          <div>
+            <div style={sectionLabelStyle}>Selected day: {drillDay}</div>
+            {dayInsights ? (
+              <>
+                <div style={dayInsightLineStyle}>
+                  {ordinal(dayInsights.weekdayRank)} highest {dayInsights.weekday} out of {dayInsights.weekdayTotal} {dayInsights.weekday}s on record.
+                </div>
+                <div style={dayInsightLineStyle}>
+                  {dayInsights.zScore >= 0 ? '+' : ''}{dayInsights.zScore.toFixed(1)}σ vs the daily mean
+                  {' '}(mean ${dayInsights.mean.toFixed(0)}, median ${dayInsights.median.toFixed(0)}).
+                </div>
+                {dayInsights.momentum && (
+                  <div style={dayInsightLineStyle}>
+                    {dayInsights.momentum.ratio != null ? `${dayInsights.momentum.ratio.toFixed(1)}×` : 'N/A'} the trailing {dayInsights.momentum.days}-day average
+                    {' '}(${dayInsights.momentum.trailingAvg.toFixed(0)}).
+                  </div>
+                )}
+                {dayInsights.concentration && (
+                  <div style={dayInsightLineStyle}>
+                    {(dayInsights.concentration.share * 100).toFixed(0)}% of revenue from {dayInsights.concentration.topCategory}
+                    {dayInsights.concentration.datasetAvgShare != null
+                      ? ` (typical top-category share: ${(dayInsights.concentration.datasetAvgShare * 100).toFixed(0)}%).`
+                      : '.'}
+                  </div>
+                )}
+                {aiDrill?.annotation && (
+                  <div style={{ ...dayInsightLineStyle, background:'#fff7e6', borderLeft:'3px solid #f5a623' }}>
+                    {aiDrill.annotation}
+                  </div>
+                )}
+                {aiDrill?.loading && (
+                  <div style={{ fontSize:11, color:'#aaa' }}>Fetching AI summary...</div>
+                )}
+              </>
+            ) : (
+              <div style={{ fontSize:11, color:'#999' }}>No data for this day.</div>
+            )}
+          </div>
+        ) : (
+          <div style={{ fontSize:11, color:'#999' }}>Click a day on the calendar to see its insights.</div>
+        )}
+      </div>
+
+      </div>
+      {/* end sidebar */}
+
+      {/* Right: calendar */}
+      <div style={{ flex:'1 1 0%', minWidth:0, overflowX:'auto' }}>
+
       {/* Legend */}
       <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:14, fontSize:11, color:'#777' }}>
         {metricMode === 'profit'
@@ -281,24 +427,6 @@ export default function EnhancedCalendar({
           <span style={{ marginLeft:16, color:'#888' }}>▲▼ = peak/low days</span>
         )}
       </div>
-
-      {/* Period trend summary */}
-      {showPeriodSummary && (periodAI.month || periodAI.week) && (
-        <div style={{ display:'flex', gap:10, flexWrap:'wrap', marginBottom:14 }}>
-          {periodAI.month && (
-            <div style={{ fontSize:11, color:'#333', background:'#eef4fb', border:'1px solid #d7e6f5', borderRadius:6, padding:'6px 10px', maxWidth:340 }}>
-              <strong>🗓 This month ({periodSummary?.month?.label}):</strong>{' '}
-              {periodAI.month.loading ? 'Summarizing…' : (periodAI.month.annotation || 'No summary available.')}
-            </div>
-          )}
-          {periodAI.week && (
-            <div style={{ fontSize:11, color:'#333', background:'#eef4fb', border:'1px solid #d7e6f5', borderRadius:6, padding:'6px 10px', maxWidth:340 }}>
-              <strong>📆 This week ({periodSummary?.week?.label}):</strong>{' '}
-              {periodAI.week.loading ? 'Summarizing…' : (periodAI.week.annotation || 'No summary available.')}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Year grids */}
       {years.map(year => {
@@ -383,7 +511,7 @@ export default function EnhancedCalendar({
         );
       })}
 
-      {/* Tooltip */}
+      {/* Hover tooltip */}
       {tooltip && (
         <div style={{
           position:'fixed', left:tooltip.x+14, top:tooltip.y-14,
@@ -405,84 +533,11 @@ export default function EnhancedCalendar({
         </div>
       )}
 
-      {/* Drill-down panel */}
-      <DrillDownPanel
-        date={drillDay}
-        drillData={drillDay ? drillMap?.[drillDay] : null}
-        metricMode={metricMode}
-        onClose={() => setDrillDay(null)}
-      />
-
-      {/* AI Insights panel */}
-      <div style={{ marginTop: 18 }}>
-        <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:8 }}>
-          <span style={{ fontWeight:700, fontSize:12, color:'#444' }}>🤖 AI Insights</span>
-        </div>
-        {(patterns.currentStreak || patterns.longestStreak || (patterns.bestWeekday && patterns.worstWeekday)) && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={{ fontWeight:700, fontSize:12, color:'#444', marginBottom:6 }}>📈 Patterns</div>
-            {patterns.currentStreak && (
-              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
-                Currently on a {patterns.currentStreak.length}-day {patterns.currentStreak.type === 'growth' ? 'growth' : 'decline'} streak
-                {' '}(through {patterns.currentStreak.endDate}).
-              </div>
-            )}
-            {patterns.longestStreak && (
-              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
-                Longest streak: {patterns.longestStreak.length} consecutive {patterns.longestStreak.type === 'growth' ? 'rising' : 'falling'} days
-                {' '}({patterns.longestStreak.startDate} → {patterns.longestStreak.endDate}).
-              </div>
-            )}
-            {patterns.bestWeekday && patterns.worstWeekday && patterns.bestWeekday.day !== patterns.worstWeekday.day && (
-              <div style={{ fontSize:11, color:'#333', marginBottom:5, background:'#f0f7f0', borderLeft:'3px solid #59a14f', padding:'5px 10px', borderRadius:3 }}>
-                {patterns.bestWeekday.day}s average ${patterns.bestWeekday.avg.toFixed(0)} — your strongest weekday; {patterns.worstWeekday.day}s average ${patterns.worstWeekday.avg.toFixed(0)}.
-              </div>
-            )}
-          </div>
-        )}
-        {drillDay ? (
-          <div>
-            <div style={{ fontWeight:700, fontSize:12, color:'#444', marginBottom:6 }}>📅 {drillDay}</div>
-            {dayInsights ? (
-              <>
-                <div style={dayInsightLineStyle}>
-                  {ordinal(dayInsights.weekdayRank)} highest {dayInsights.weekday} out of {dayInsights.weekdayTotal} {dayInsights.weekday}s on record.
-                </div>
-                <div style={dayInsightLineStyle}>
-                  {dayInsights.zScore >= 0 ? '+' : ''}{dayInsights.zScore.toFixed(1)}σ vs the daily mean
-                  {' '}(mean ${dayInsights.mean.toFixed(0)}, median ${dayInsights.median.toFixed(0)}).
-                </div>
-                {dayInsights.momentum && (
-                  <div style={dayInsightLineStyle}>
-                    {dayInsights.momentum.ratio != null ? `${dayInsights.momentum.ratio.toFixed(1)}×` : 'N/A'} the trailing {dayInsights.momentum.days}-day average
-                    {' '}(${dayInsights.momentum.trailingAvg.toFixed(0)}).
-                  </div>
-                )}
-                {dayInsights.concentration && (
-                  <div style={dayInsightLineStyle}>
-                    {(dayInsights.concentration.share * 100).toFixed(0)}% of revenue from {dayInsights.concentration.topCategory}
-                    {dayInsights.concentration.datasetAvgShare != null
-                      ? ` (typical top-category share: ${(dayInsights.concentration.datasetAvgShare * 100).toFixed(0)}%).`
-                      : '.'}
-                  </div>
-                )}
-                {aiDrill?.annotation && (
-                  <div style={{ ...dayInsightLineStyle, background:'#fff7e6', borderLeft:'3px solid #f5a623' }}>
-                    🤖 {aiDrill.annotation}
-                  </div>
-                )}
-                {aiDrill?.loading && (
-                  <div style={{ fontSize:11, color:'#aaa' }}>🤖 Fetching AI summary...</div>
-                )}
-              </>
-            ) : (
-              <div style={{ fontSize:11, color:'#999' }}>No data for this day.</div>
-            )}
-          </div>
-        ) : (
-          <div style={{ fontSize:11, color:'#999' }}>Click a day on the calendar to see its insights.</div>
-        )}
       </div>
+      {/* end calendar column */}
+
+      </div>
+      {/* end flex row */}
 
     </div>
   );

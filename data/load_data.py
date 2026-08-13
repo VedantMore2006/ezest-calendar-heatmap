@@ -1,11 +1,45 @@
+import os
+from pathlib import Path
+
 import pandas as pd
+import psycopg2
 from sqlalchemy import create_engine
 
+PGHOST = os.environ.get("PGHOST", "localhost")
+PGPORT = os.environ.get("PGPORT", "5432")
+PGUSER = os.environ.get("PGUSER", "superset")
+PGPASSWORD = os.environ.get("PGPASSWORD", "superset123")
+PGDATABASE = os.environ.get("PGDATABASE", "superstore_data")
+
+CSV_PATH = Path(__file__).resolve().parent / "superstore.csv"
+
+
+def ensure_database_exists():
+    """CREATE DATABASE can't run inside a transaction, and Postgres has no
+    'CREATE DATABASE IF NOT EXISTS' -- check pg_database first."""
+    conn = psycopg2.connect(
+        host=PGHOST, port=PGPORT, user=PGUSER, password=PGPASSWORD, dbname="postgres"
+    )
+    conn.autocommit = True
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (PGDATABASE,))
+            if cur.fetchone() is None:
+                cur.execute(f'CREATE DATABASE "{PGDATABASE}"')
+                print(f"Created database '{PGDATABASE}'")
+            else:
+                print(f"Database '{PGDATABASE}' already exists")
+    finally:
+        conn.close()
+
+
+ensure_database_exists()
+
 engine = create_engine(
-    "postgresql+psycopg2://superset:superset123@localhost:5432/superstore_data"
+    f"postgresql+psycopg2://{PGUSER}:{PGPASSWORD}@{PGHOST}:{PGPORT}/{PGDATABASE}"
 )
 
-df = pd.read_csv("data/superstore.csv", encoding="latin1")
+df = pd.read_csv(CSV_PATH, encoding="latin1")
 
 df.columns = (
     df.columns
@@ -35,4 +69,4 @@ df.to_sql(
     chunksize=500
 )
 
-print("\n✅ Loaded", len(df), "rows into superstore_sales")
+print(f"\nLoaded {len(df)} rows into {PGDATABASE}.superstore_sales")

@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import httpx
 import os
+import re
 import logging
 
 logging.basicConfig(level=logging.INFO)
@@ -16,6 +17,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+PLAIN_TEXT_INSTRUCTION = (
+    "Respond in plain text only -- no markdown, no asterisks, no bold, no bullet points, no headers."
+)
+
+def strip_markdown(text: str) -> str:
+    text = re.sub(r"\*\*(.*?)\*\*", r"\1", text)
+    text = re.sub(r"\*(.*?)\*", r"\1", text)
+    return text.replace("**", "").replace("*", "").strip()
 
 async def call_claude(prompt: str, api_key: str, max_tokens: int = 60) -> str:
     async with httpx.AsyncClient() as client:
@@ -34,7 +44,8 @@ async def call_claude(prompt: str, api_key: str, max_tokens: int = 60) -> str:
             timeout=10.0,
         )
     data = resp.json()
-    return data.get("content", [{}])[0].get("text", "").strip()
+    text = data.get("content", [{}])[0].get("text", "").strip()
+    return strip_markdown(text)
 
 
 class AnnotationRequest(BaseModel):
@@ -77,7 +88,7 @@ vs daily average: ${avg:.2f} ({pct_above:+.1f}%)
 Top category: {top_cat} (${req.category_breakdown.get(top_cat, 0):.2f})
 All categories: {req.category_breakdown}{extra_context}
 
-Give ONE short sentence explaining why this day might be notable. Be specific about the category, region, or discounting and magnitude where relevant. No fluff."""
+Give ONE short sentence explaining why this day might be notable. Be specific about the category, region, or discounting and magnitude where relevant. No fluff. {PLAIN_TEXT_INSTRUCTION}"""
 
     logger.info("ANNOTATE date=%s value=%.2f => calling Claude API (anthropic)", req.date, req.value)
     try:
@@ -137,7 +148,7 @@ Period: {req.period_label}
 Top category: {req.top_category or "Unknown"}
 Top region: {req.top_region or "Unknown"}
 
-Give ONE short trend sentence a data analyst could read at a glance. No fluff."""
+Give ONE short trend sentence a data analyst could read at a glance. No fluff. {PLAIN_TEXT_INSTRUCTION}"""
 
     logger.info("ANNOTATE_PERIOD %s=%s => calling Claude API (anthropic)", req.period_type, req.period_label)
     try:
